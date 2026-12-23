@@ -146,7 +146,7 @@ export async function authorizeOfficer(request: Request): Promise<AuthzOfficerRe
  * Verifies whether an authenticated customer is authorized to access a specific claim.
  * Uses exact ownership lookup. Prefix matching and wildcards are strictly prohibited.
  */
-export function isCustomerAuthorizedForClaim(memberId: string, claimId: string): boolean {
+export async function isCustomerAuthorizedForClaim(memberId: string, claimId: string): Promise<boolean> {
   if (!memberId || !claimId) return false;
 
   // Check if claim belongs to another known customer
@@ -157,7 +157,18 @@ export function isCustomerAuthorizedForClaim(memberId: string, claimId: string):
 
   // Exact ownership mapping for Rahul Sharma (MEM-2024-78432)
   if (memberId === 'MEM-2024-78432') {
-    return RAHUL_SHARMA_CLAIMS.has(claimId);
+    if (RAHUL_SHARMA_CLAIMS.has(claimId)) return true;
+  }
+
+  // Check persistent PostgreSQL database for dynamically submitted claims
+  try {
+    const { getPersistentClaimById } = await import('@/lib/persistence');
+    const persistentClaim = await getPersistentClaimById(claimId);
+    if (persistentClaim && persistentClaim.memberId === memberId) {
+      return true;
+    }
+  } catch {
+    // fallback if persistence loading
   }
 
   return false;
@@ -182,21 +193,46 @@ export function isCustomerAuthorizedForPolicy(memberId: string, policyId: string
 /**
  * Verifies whether an authenticated officer is assigned/authorized for a specific escalation case.
  */
-export function isOfficerAuthorizedForCase(officerId: string, caseId: string): boolean {
+export async function isOfficerAuthorizedForCase(officerId: string, caseId: string): Promise<boolean> {
   if (!officerId || !caseId) return false;
   const allowedCases = OFFICER_CASE_MAPPINGS[officerId] || [];
-  return allowedCases.includes(caseId);
+  if (allowedCases.includes(caseId)) return true;
+
+  try {
+    const { default: prisma } = await import('@/lib/db');
+    const review = await prisma.humanReview.findUnique({
+      where: { caseId },
+    });
+    if (review && review.officerId === officerId) return true;
+  } catch {
+    // fallback
+  }
+
+  return false;
 }
 
 /**
  * Verifies whether an authenticated officer is authorized for a specific claim by mapping to case.
  */
-export function isOfficerAuthorizedForClaim(officerId: string, claimId: string): boolean {
+export async function isOfficerAuthorizedForClaim(officerId: string, claimId: string): Promise<boolean> {
   if (!officerId || !claimId) return false;
   const queueList = officerQueueData as unknown as Array<{ caseId: string; claimId: string }>;
   const targetCase = queueList.find((c) => c.claimId === claimId);
-  if (!targetCase) return false;
-  return isOfficerAuthorizedForCase(officerId, targetCase.caseId);
+  if (targetCase && (await isOfficerAuthorizedForCase(officerId, targetCase.caseId))) {
+    return true;
+  }
+
+  try {
+    const { default: prisma } = await import('@/lib/db');
+    const review = await prisma.humanReview.findFirst({
+      where: { claimId, officerId },
+    });
+    if (review) return true;
+  } catch {
+    // fallback
+  }
+
+  return false;
 }
 
 /**

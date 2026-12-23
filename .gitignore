@@ -22,7 +22,28 @@
 
 # misc
 .DS_Store
+Thumbs.db
+*.log
+*.tmp
+*.bak
+
+# secrets, keys & credentials
 *.pem
+*.key
+*.p12
+*.pfx
+*.jks
+id_rsa*
+id_ed25519*
+*credentials*.json
+*service-account*.json
+.npmrc
+
+# local databases
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
 
 # debug
 npm-debug.log*
@@ -30,9 +51,14 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
-.env*
+# env files (never commit real secrets; keep .env.example template)
+.env
+.env.*
+.env*.local
 !.env.example
+
+# local scratch / temporary test scripts
+/scratch/
 
 # vercel
 .vercel
@@ -40,5 +66,3 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
-
-.vercel

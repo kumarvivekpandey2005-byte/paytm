@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { authorizeCustomer, isCustomerAuthorizedForClaim } from '@/lib/authz-server';
+import { submitPersistentClaim } from '@/lib/persistence';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,23 +25,52 @@ export async function POST(request: Request) {
 
   // Claim ownership verification:
   // A customer must not be able to submit another customer's claim by tampering with the claimId
-  if (claimId && !isCustomerAuthorizedForClaim(authz.customer.memberId, claimId)) {
+  if (claimId && !(await isCustomerAuthorizedForClaim(authz.customer.memberId, claimId))) {
     return NextResponse.json(
       { ok: false, error: 'Forbidden: Claim ownership verification failed' },
       { status: 403 }
     );
   }
 
-  // Simulate claim submission — NEVER say "approved"
-  const result = {
-    id: claimId || `CLM-2026-${String(Math.floor(Math.random() * 99999)).padStart(5, '0')}`,
-    memberId: authz.customer.memberId,
-    status: 'submitted_for_review',
-    message: 'Your claim has been submitted for review. You will be notified of any updates.',
-    estimatedReviewTime: '3-5 business days',
-    submittedAt: new Date().toISOString(),
-    syntheticData: true,
-  };
+  try {
+    // Persist claim to PostgreSQL and auto-route to Officer Review Queue
+    const submission = await submitPersistentClaim({
+      claimId: claimId || undefined,
+      memberId: authz.customer.memberId,
+      customerName: authz.customer.name,
+      policyId: body.policyId || 'POL-HEALTH-001',
+      hospitalName: body.hospitalName || body.claimDetails?.hospitalName,
+      admissionDate: body.admissionDate || body.claimDetails?.admissionDate,
+      dischargeDate: body.dischargeDate || body.claimDetails?.dischargeDate,
+      totalBill: body.totalBill || body.claimDetails?.totalBill,
+      patientName: body.patientName || body.claimDetails?.patientName || authz.customer.name,
+      patientRelation: body.patientRelation || body.claimDetails?.relation || 'Self',
+      documents: body.documents || [],
+      activeMismatchScenario: body.activeMismatchScenario,
+    });
 
-  return NextResponse.json(result);
+    const result = {
+      ok: true,
+      id: submission.claim.id,
+      memberId: submission.claim.memberId,
+      status: submission.claim.status,
+      caseId: submission.humanReview.caseId,
+      assignedOfficer: 'Priya Verma (PAYTM-ESC-9042)',
+      agentRunId: submission.agentRun.runId,
+      readinessScore: submission.readiness?.overallScore,
+      contradictionsCount: submission.contradictions?.length || 0,
+      message: 'Your claim has been persistently recorded in PostgreSQL and dispatched to Officer Priya Verma for verification.',
+      estimatedReviewTime: '3-5 business days',
+      submittedAt: submission.claim.createdAt.toISOString(),
+      syntheticData: true,
+    };
+
+    return NextResponse.json(result);
+  } catch (err) {
+    console.error('[claim/submit] PostgreSQL persistence error:', err);
+    return NextResponse.json(
+      { ok: false, error: 'Database persistence error: Failed to record claim in PostgreSQL.' },
+      { status: 500 }
+    );
+  }
 }

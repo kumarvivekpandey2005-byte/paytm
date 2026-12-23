@@ -79,7 +79,7 @@ export async function POST(req: NextRequest) {
     // 2. Resource-Level Authorization (P0 - Finding 2)
     if (session.identity.role === 'customer') {
       const memberId = session.identity.memberId;
-      if (!isCustomerAuthorizedForClaim(memberId, claimId)) {
+      if (!(await isCustomerAuthorizedForClaim(memberId, claimId))) {
         return NextResponse.json(
           { ok: false, error: 'Forbidden: Claim ownership verification failed' },
           { status: 403 }
@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
       }
     } else if (session.identity.role === 'officer') {
       const officerId = session.identity.officerId;
-      if (!isOfficerAuthorizedForClaim(officerId, claimId)) {
+      if (!(await isOfficerAuthorizedForClaim(officerId, claimId))) {
         return NextResponse.json(
           { ok: false, error: 'Forbidden: Officer case authorization failed' },
           { status: 403 }

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
-import { authorizeOfficer, getAuthorizedCasesForOfficer } from '@/lib/authz-server';
+import { authorizeOfficer } from '@/lib/authz-server';
 import { toOfficerCaseView } from '@/lib/data-minimization-server';
+import { getOfficerLiveQueue } from '@/lib/persistence';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,15 +16,23 @@ export async function GET(request: Request) {
   // Authoritative officerId from the signed session — any ?officerId query param is ignored
   const officerId = authz.officer.officerId;
 
-  // Retrieve only cases assigned to this officer
-  const rawCases = getAuthorizedCasesForOfficer(officerId);
+  try {
+    // Retrieve cases from PostgreSQL assigned to this officer
+    const rawCases = await getOfficerLiveQueue(officerId);
 
-  // Server-side PII minimization: Mask and filter sensitive fields before returning JSON
-  const cases = rawCases.map(toOfficerCaseView);
+    // Server-side PII minimization: Mask and filter sensitive fields before returning JSON
+    const cases = rawCases.map((c) => toOfficerCaseView(c as unknown as Record<string, unknown>));
 
-  return NextResponse.json({
-    ok: true,
-    officerId,
-    cases,
-  });
+    return NextResponse.json({
+      ok: true,
+      officerId,
+      cases,
+    });
+  } catch (err) {
+    console.error('[officer/queue] PostgreSQL fetch error:', err);
+    return NextResponse.json(
+      { ok: false, error: 'Database error: Failed to fetch officer review cases from PostgreSQL.' },
+      { status: 500 }
+    );
+  }
 }

@@ -76,5 +76,42 @@ export async function POST(request: Request) {
     syntheticData: true,
   };
 
+  // Persist draft to PostgreSQL claims table
+  try {
+    const prisma = (await import('@/lib/db')).default;
+    await prisma.claim.upsert({
+      where: { claimNumber: claimId },
+      update: {
+        status: 'draft',
+        totalBill: details?.totalBill || 85000,
+        patientName: authz.customer.name || details?.patientName || 'Rahul Sharma',
+        patientRelation: details?.relation || 'self',
+        hospitalName: details?.hospitalName || 'Apollo Hospital, Delhi',
+        admissionDate: details?.admissionDate || '2026-09-01',
+        dischargeDate: details?.dischargeDate || '2026-09-05',
+      },
+      create: {
+        id: claimId,
+        claimNumber: claimId,
+        policyId,
+        memberId: authz.customer.memberId,
+        customerName: authz.customer.name || 'Rahul Sharma',
+        customerAge: 32,
+        status: 'draft',
+        type: 'Health Inpatient Reimbursement',
+        patientName: authz.customer.name || details?.patientName || 'Rahul Sharma',
+        patientRelation: details?.relation || 'self',
+        hospitalName: details?.hospitalName || 'Apollo Hospital, Delhi',
+        admissionDate: details?.admissionDate || '2026-09-01',
+        dischargeDate: details?.dischargeDate || '2026-09-05',
+        totalBill: details?.totalBill || 85000,
+        deductibles: 6500,
+        estimatedPayable: (details?.totalBill || 85000) * 0.92,
+      },
+    });
+  } catch (err) {
+    console.warn('[claim/draft] PostgreSQL draft persistence notice:', err);
+  }
+
   return NextResponse.json(claim);
 }

@@ -23,7 +23,7 @@ export async function POST(request: Request) {
   }
 
   // Claim ownership check: customer cannot associate docs to another customer's claim
-  if (claimId && !isCustomerAuthorizedForClaim(authz.customer.memberId, claimId)) {
+  if (claimId && !(await isCustomerAuthorizedForClaim(authz.customer.memberId, claimId))) {
     return NextResponse.json(
       { ok: false, error: 'Forbidden: Claim ownership verification failed' },
       { status: 403 }

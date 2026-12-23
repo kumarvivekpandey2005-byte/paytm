@@ -1,0 +1,276 @@
+// FinJourney AI — Enterprise PostgreSQL Schema
+// Powered by Neon Serverless PostgreSQL with Connection Pooling & Direct Migration Support
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model User {
+  id           String        @id @default(cuid())
+  email        String        @unique
+  name         String
+  role         String        // "customer" | "officer" | "admin"
+  memberId     String?       @unique // e.g. "MEM-2024-78432"
+  officerId    String?       @unique // e.g. "PAYTM-ESC-9042"
+  badge        String?       // "Paytm Insurance Officer #9042"
+  title        String?       // "Senior Claims Adjudicator"
+  pin          String        // Hashed / verified PIN
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  claims       Claim[]
+  auditEvents  AuditEvent[]
+  humanReviews HumanReview[]
+  simulationRuns SimulationRun[]
+
+  @@index([role])
+  @@index([memberId])
+  @@index([officerId])
+  @@map("users")
+}
+
+model Policy {
+  id                   String   @id // e.g. "POL-HEALTH-001"
+  name                 String
+  type                 String
+  provider             String
+  premium              Float
+  sumInsured           Float
+  status               String   @default("active") // "active" | "expired" | "lapsed"
+  holderMemberId       String
+  holderName           String
+  holderAge            Int
+  coverageJson         String   @db.Text // Serialized JSON of PolicyCoverage
+  exclusionsJson       String   @db.Text // Serialized JSON of exclusions string[]
+  claimProcessJson     String   @db.Text // Serialized JSON of claimProcess string[]
+  networkHospitalsJson String   @db.Text // Serialized JSON of networkHospitals string[]
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  claims               Claim[]
+
+  @@index([holderMemberId])
+  @@index([status])
+  @@map("policies")
+}
+
+model Claim {
+  id                  String   @id // e.g. "CLM-2026-00142"
+  claimNumber         String   @unique
+  policyId            String
+  userId              String?
+  memberId            String
+  customerName        String   @default("Rahul Sharma")
+  customerAge         Int      @default(32)
+  status              String   @default("draft") // "draft" | "submitted_for_review" | "under_review" | "additional_info_required" | "settled"
+  type                String   @default("Health Inpatient Reimbursement")
+  patientName         String
+  patientRelation     String
+  hospitalName        String
+  admissionDate       String
+  dischargeDate       String
+  totalBill           Float
+  deductibles         Float    @default(0)
+  estimatedPayable    Float    @default(0)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  user                User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  policy              Policy   @relation(fields: [policyId], references: [id], onDelete: Restrict)
+  documents           ClaimDocument[]
+  agentRuns           AgentRun[]
+  contradictions      Contradiction[]
+  readinessAssessments ReadinessAssessment[]
+  workflowExecutions  WorkflowExecution[]
+  humanReviews        HumanReview[]
+  auditEvents         AuditEvent[]
+  simulationRuns      SimulationRun[]
+
+  @@index([memberId])
+  @@index([policyId])
+  @@index([status])
+  @@map("claims")
+}
+
+model ClaimDocument {
+  id            String   @id @default(cuid())
+  claimId       String
+  name          String
+  type          String   // "discharge_summary" | "bills" | "identity" | "prescription" | "other"
+  status        String   @default("pending") // "pending" | "verified" | "rejected"
+  reason        String?  // Rejection reason or verification note
+  storagePath   String?  // Storage URI
+  fileSizeBytes Int?
+  checksum      String?
+  uploadedAt    DateTime @default(now())
+
+  claim         Claim    @relation(fields: [claimId], references: [id], onDelete: Cascade)
+
+  @@index([claimId])
+  @@map("claim_documents")
+}
+
+model AgentRun {
+  id          String          @id @default(cuid())
+  runId       String          @unique // e.g. "AGENT-RUN-2026-001"
+  claimId     String?
+  agentName   String          // "Journey Navigator Agent" | "Claim Verification Agent" | "Financial Simulation Agent" | "Workflow Orchestration Agent"
+  startedAt   DateTime        @default(now())
+  completedAt DateTime?
+  status      String          @default("RUNNING") // "RUNNING" | "COMPLETED" | "FAILED" | "ESCALATED"
+  result      String?         // "AUTO_APPROVED" | "HUMAN_REVIEW" | "ADDITIONAL_DOCS_REQUIRED" | "SIMULATED"
+  confidence  Float?          // 0 to 100
+  reason      String?         @db.Text // Decision reason / summary
+  traceJson   String?         @db.Text // JSON array of DecisionTraceEvent
+
+  claim       Claim?          @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  toolCalls   AgentToolCall[]
+
+  @@index([claimId])
+  @@index([agentName])
+  @@map("agent_runs")
+}
+
+model AgentToolCall {
+  id         String    @id @default(cuid())
+  agentRunId String
+  toolName   String    // "policy_rag" | "document_intelligence" | "claim_readiness" | "journey_state" | "evidence_verification" | "finsim_simulator"
+  inputJson  String    @db.Text // JSON string of input parameters
+  outputJson String    @db.Text // JSON string of result
+  status     String    @default("SUCCESS") // "SUCCESS" | "FAILED" | "UNAUTHORIZED"
+  durationMs Int?
+  createdAt  DateTime  @default(now())
+
+  agentRun   AgentRun  @relation(fields: [agentRunId], references: [id], onDelete: Cascade)
+
+  @@index([agentRunId])
+  @@index([toolName])
+  @@map("agent_tool_calls")
+}
+
+model Contradiction {
+  id          String   @id @default(cuid())
+  claimId     String
+  type        String   // "patient_name_mismatch" | "hospital_mismatch" | "date_mismatch" | "bill_amount_mismatch" | ...
+  severity    String   @default("WARNING") // "INFO" | "WARNING" | "BLOCKING"
+  fieldsJson  String   @db.Text // JSON string[]
+  expectedVal String
+  foundVal    String
+  explanation String   @db.Text
+  resolution  String   @db.Text
+  status      String   @default("detected") // "detected" | "resolved" | "acknowledged"
+  detectedAt  DateTime @default(now())
+
+  claim       Claim    @relation(fields: [claimId], references: [id], onDelete: Cascade)
+
+  @@index([claimId])
+  @@index([severity])
+  @@map("contradictions")
+}
+
+model ReadinessAssessment {
+  id                  String   @id @default(cuid())
+  claimId             String
+  overallScore        Int      // 0 to 100
+  status              String   // "not_ready" | "needs_attention" | "ready_for_review" | "ready_to_submit"
+  componentsJson      String   @db.Text // JSON array of ReadinessComponent
+  blockingReasonsJson String   @db.Text // JSON string[]
+  explanation         String   @db.Text
+  evaluatedAt         DateTime @default(now())
+
+  claim               Claim    @relation(fields: [claimId], references: [id], onDelete: Cascade)
+
+  @@index([claimId])
+  @@map("readiness_assessments")
+}
+
+model WorkflowExecution {
+  id             String   @id @default(cuid())
+  claimId        String
+  executionId    String   @unique // n8n execution ID
+  route          String   // "FAST_TRACK" | "STANDARD_REVIEW" | "HUMAN_REVIEW"
+  priority       String   @default("Medium") // "High" | "Medium" | "Critical"
+  workflowStatus String   // "COMPLETED" | "RUNNING" | "FAILED"
+  payloadJson    String   @db.Text
+  responseJson   String?  @db.Text
+  executedAt     DateTime @default(now())
+
+  claim          Claim    @relation(fields: [claimId], references: [id], onDelete: Cascade)
+
+  @@index([claimId])
+  @@map("workflow_executions")
+}
+
+model HumanReview {
+  id            String    @id @default(cuid())
+  caseId        String    @unique // e.g. "ESC-2026-00142"
+  claimId       String
+  officerId     String    // e.g. "PAYTM-ESC-9042"
+  userId        String?
+  status        String    @default("pending") // "pending" | "in_review" | "approved" | "rejected" | "escalated"
+  decision      String?   // "approve" | "reject" | "request_info"
+  notes         String?   @db.Text
+  priority      String    @default("Medium") // "High" | "Medium" | "Critical"
+  triggerReason String    @default("Standard Review")
+  summary       String    @db.Text
+  aiConfidence  Float     @default(85)
+  assignedAt    DateTime  @default(now())
+  resolvedAt    DateTime?
+
+  claim         Claim     @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  user          User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([officerId])
+  @@index([claimId])
+  @@index([status])
+  @@map("human_reviews")
+}
+
+model AuditEvent {
+  id          String   @id @default(cuid())
+  claimId     String?
+  actorId     String?  // Member ID, Officer ID, or "AGENT:..." / "SYSTEM"
+  actorRole   String   // "customer" | "officer" | "agent" | "system"
+  action      String   // "CLAIM_SUBMITTED" | "DOC_VERIFIED" | "TOOL_CALLED" | "OFFICER_ASSIGNED" | "DECISION_RECORDED"
+  entityType  String   // "Claim" | "Document" | "AgentRun" | "HumanReview"
+  entityId    String
+  detailsJson String?  @db.Text // Additional context / payload
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+
+  claim       Claim?   @relation(fields: [claimId], references: [id], onDelete: SetNull)
+  user        User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([claimId])
+  @@index([actorId])
+  @@index([action])
+  @@map("audit_events")
+}
+
+model SimulationRun {
+  id                String   @id @default(cuid())
+  userId            String?
+  claimId           String?
+  scenarioType      String   @default("hypothetical_gross")
+  hypotheticalGross Float
+  baselineGross     Float
+  originalPayable   Float
+  simulatedPayable  Float
+  deltaPayable      Float
+  deltaPercent      Float
+  resultJson        String   @db.Text // Serialized FinSimScenarioResult
+  createdAt         DateTime @default(now())
+
+  claim             Claim?   @relation(fields: [claimId], references: [id], onDelete: SetNull)
+  user              User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([claimId])
+  @@map("simulation_runs")
+}
